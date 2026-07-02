@@ -1,0 +1,253 @@
+-- [1. INITIALIZATION]
+local Players = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local previewSound = Instance.new("Sound", game.SoundService)
+
+-- รายชื่อเสียงระบบของ Roblox (Blacklist)
+local ROBLOX_DEFAULT_SOUNDS = {
+    ["Running"] = true, ["Walking"] = true, ["Jumping"] = true, 
+    ["Swimming"] = true, ["Climbing"] = true, ["Died"] = true, 
+    ["FreeFalling"] = true, ["GettingUp"] = true, ["Landing"] = true,
+    ["Splash"] = true, ["Sway"] = true
+}
+
+-- [2. CORE LOGIC: ระบบกรองไอดีปลอมระดับลึก]
+local function verifyAssetIsAudio(id)
+    if not id or tonumber(id) == 0 then return false end
+    local success, assetInfo = pcall(function()
+        return MarketplaceService:GetProductInfo(tonumber(id))
+    end)
+    -- ตรวจสอบว่า ID นี้มีอยู่จริงในระบบ และประเภทของมันต้องเป็น Audio (AssetTypeId 3)
+    if success and assetInfo and assetInfo.AssetTypeId == 3 then
+        return true, assetInfo.Name
+    end
+    return false, nil
+end
+
+local function getSongID(plr)
+    if not plr or not plr.Character then return nil end
+    local character = plr.Character
+    
+    local validSounds = {}
+    
+    -- ฟังก์ชันช่วยตรวจสอบและคัดกรอง Sound Object
+    local function checkSound(obj)
+        if obj:IsA("Sound") and obj.SoundId ~= "" and obj.Playing then
+            if not ROBLOX_DEFAULT_SOUNDS[obj.Name] then
+                local id = string.match(obj.SoundId, "%d+")
+                if id then
+                    -- กรองไอดีปลอม: เพลงจริงส่วนใหญ่ Volume ต้องไม่เป็น 0 และ TimeLength ต้องยาวเกิน 10 วินาที (ป้องกันพวกเสียงเอฟเฟกต์สั้นๆ)
+                    if obj.Volume > 0 and obj.TimeLength > 10 then
+                        table.insert(validSounds, {obj = obj, id = id, priority = 3})
+                    elseif obj.Volume > 0 then
+                        table.insert(validSounds, {obj = obj, id = id, priority = 2})
+                    else
+                        table.insert(validSounds, {obj = obj, id = id, priority = 1})
+                    end
+                end
+            end
+        end
+    end
+    
+    -- 1. กวาดทุกอย่างในตัวละคร
+    for _, obj in pairs(character:GetDescendants()) do
+        checkSound(obj)
+    end
+    
+    -- 2. กวาดรอบตัวละคร (กรณีรถ หรือลำโพงที่แยกโมเดลออกไปสับขาหลอก)
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    if rootPart then
+        for _, obj in pairs(workspace:GetDescendants()) do
+            if obj:IsA("Sound") and obj.Playing then
+                if obj.Parent:IsA("BasePart") and (obj.Parent.Position - rootPart.Position).Magnitude <= 30 then
+                    checkSound(obj)
+                end
+            end
+        end
+    end
+
+    -- 3. ตรวจสอบไอดีที่แท้จริงจากระบบหลังบ้าน Roblox (Bypass ตัวหลอก)
+    if #validSounds > 0 then
+        -- เรียงลำดับตามความน่าจะเป็น (เอาตัวที่มีความยาวและระดับเสียงชัดเจนขึ้นก่อน)
+        table.sort(validSounds, function(a, b)
+            return a.priority > b.priority
+        end)
+        
+        -- ค้นหาตัวแรกที่ผ่านการตรวจสอบจากระบบ Roblox จริงๆ
+        for _, data in ipairs(validSounds) do
+            local isRealAudio, audioName = verifyAssetIsAudio(data.id)
+            if isRealAudio then
+                return data.id, audioName or data.obj.Name
+            end
+        end
+    end
+    
+    return nil, nil
+end
+
+-- [3. GUI SETUP]
+if playerGui:FindFirstChild("HonkukiScanner") then playerGui.HonkukiScanner:Destroy() end
+local screenGui = Instance.new("ScreenGui", playerGui)
+screenGui.Name = "HonkukiScanner"
+
+-- Toggle Button
+local toggleBtn = Instance.new("TextButton", screenGui)
+toggleBtn.Size = UDim2.new(0, 240, 0, 40)
+toggleBtn.Position = UDim2.new(0, 20, 0, 20)
+toggleBtn.Text = "สคริปดักเพลงของอิฐ🤡"
+toggleBtn.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+toggleBtn.TextColor3 = Color3.fromRGB(255, 0, 100)
+toggleBtn.BorderSizePixel = 2
+toggleBtn.BorderColor3 = Color3.fromRGB(255, 0, 100)
+toggleBtn.Font = Enum.Font.SourceSansBold
+toggleBtn.TextSize = 16
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 8)
+
+-- Main Frame
+local mainFrame = Instance.new("Frame", screenGui)
+mainFrame.Size = UDim2.new(0, 270, 0, 460)
+mainFrame.Position = UDim2.new(0.5, -135, 0.5, -230)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+mainFrame.Visible = false
+mainFrame.Active = true
+mainFrame.Draggable = true
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+
+local stroke = Instance.new("UIStroke", mainFrame)
+stroke.Color = Color3.fromRGB(255, 0, 100)
+stroke.Thickness = 2
+
+toggleBtn.MouseButton1Click:Connect(function() mainFrame.Visible = not mainFrame.Visible end)
+
+-- [4. UI ELEMENTS]
+-- Title
+local titleLabel = Instance.new("TextLabel", mainFrame)
+titleLabel.Size = UDim2.new(1, 0, 0, 35)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "สคริปดักเพลงของอิฐ🤡"
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.Font = Enum.Font.SourceSansBold
+titleLabel.TextSize = 15
+
+-- Scroll List
+local scrollList = Instance.new("ScrollingFrame", mainFrame)
+scrollList.Size = UDim2.new(0.9, 0, 0.35, 0)
+scrollList.Position = UDim2.new(0.05, 0, 0.1, 0)
+scrollList.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+scrollList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scrollList.ScrollBarThickness = 4
+Instance.new("UIListLayout", scrollList).Padding = UDim.new(0, 4)
+
+-- ID Display
+local idLabel = Instance.new("TextLabel", mainFrame)
+idLabel.Size = UDim2.new(0.9, 0, 0, 50)
+idLabel.Position = UDim2.new(0.05, 0, 0.47, 0)
+idLabel.Text = "เลือกผู้เล่นเพื่อเจาะระบบเพลง..."
+idLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+idLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+idLabel.Font = Enum.Font.Code
+idLabel.TextSize = 12
+idLabel.TextWrapped = true
+Instance.new("UICorner", idLabel).CornerRadius = UDim.new(0, 4)
+
+-- [5. FUNCTIONS & LOOPS]
+local selectedPlayer = nil
+
+local function updateList()
+    for _, v in pairs(scrollList:GetChildren()) do if v:IsA("TextButton") then v:Destroy() end end
+    for _, p in pairs(Players:GetPlayers()) do
+        local btn = Instance.new("TextButton", scrollList)
+        btn.Size = UDim2.new(1, -5, 0, 30)
+        
+        if p == player then
+            btn.Text = "⭐ [ตัวคุณ] " .. p.DisplayName
+            btn.TextColor3 = Color3.fromRGB(0, 255, 255)
+        else
+            btn.Text = "👤 " .. p.DisplayName .. " (@" .. p.Name .. ")"
+            btn.TextColor3 = Color3.fromRGB(230, 230, 230)
+        end
+        
+        btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+        btn.Font = Enum.Font.SourceSans
+        btn.TextSize = 14
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+        
+        btn.MouseButton1Click:Connect(function()
+            selectedPlayer = p
+            for _, c in pairs(scrollList:GetChildren()) do 
+                if c:IsA("TextButton") then 
+                    if string.find(c.Text, "⭐") then
+                        c.BackgroundColor3 = Color3.fromRGB(25, 45, 45)
+                    else
+                        c.BackgroundColor3 = Color3.fromRGB(40, 40, 40) 
+                    end
+                end 
+            end
+            btn.BackgroundColor3 = Color3.fromRGB(255, 0, 100)
+        end)
+    end
+end
+
+-- ลูปเจาะและตรวจสอบข้อมูล Real-time (0.5 วินาที)
+task.spawn(function()
+    while task.wait(0.5) do
+        if selectedPlayer and selectedPlayer.Parent then
+            local id, realName = getSongID(selectedPlayer)
+            if id then
+                idLabel.Text = "🎯 ID จริง: " .. id .. "\n🎵 ชื่อเพลง: " .. (realName or "ไม่ระบุ")
+            else
+                idLabel.Text = "🔇 ไม่พบการเปิดเพลง (หรือเพลงถูกเข้ารหัสขั้นสูง)"
+            end
+        elseif selectedPlayer then
+            idLabel.Text = "⚠️ ผู้เล่นออกจากเกมแล้ว"
+            selectedPlayer = nil
+        end
+    end
+end)
+
+local function createButton(text, pos, color, callback)
+    local btn = Instance.new("TextButton", mainFrame)
+    btn.Size = UDim2.new(0.9, 0, 0, 32)
+    btn.Position = pos
+    btn.BackgroundColor3 = color
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.SourceSansBold
+    btn.TextSize = 14
+    btn.MouseButton1Click:Connect(callback)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+end
+
+-- [6. BUTTON ASSIGNMENTS]
+createButton("📋 คัดลอก ID เพลงจริง", UDim2.new(0.05, 0, 0.59, 0), Color3.fromRGB(150, 20, 80), function()
+    if selectedPlayer then
+        local id = getSongID(selectedPlayer)
+        if id then 
+            setclipboard(id) 
+            idLabel.Text = "✅ คัดลอก ID จริง: " .. id
+        end
+    end
+end)
+
+createButton("▶️ ทดลองฟังเสียง", UDim2.new(0.05, 0, 0.68, 0), Color3.fromRGB(50, 80, 150), function()
+    if selectedPlayer then
+        local id = getSongID(selectedPlayer)
+        if id then 
+            previewSound.SoundId = "rbxassetid://" .. id
+            previewSound:Play()
+        end
+    end
+end)
+
+createButton("⏹️ หยุดลองฟัง", UDim2.new(0.05, 0, 0.77, 0), Color3.fromRGB(120, 40, 40), function() 
+    previewSound:Stop() 
+end)
+
+createButton("🔄 รีเฟรชรายชื่อ", UDim2.new(0.05, 0, 0.86, 0), Color3.fromRGB(70, 70, 70), updateList)
+
+-- รันระบบครั้งแรก
+updateList()
+Players.PlayerAdded:Connect(updateList)
+Players.PlayerRemoving:Connect(updateList)

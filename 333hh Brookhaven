@@ -1,0 +1,113 @@
+-- [1. SERVICES & INITIALIZATION]
+local Players = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
+local SoundService = game:GetService("SoundService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local previewSound = Instance.new("Sound", SoundService)
+
+local ROBLOX_DEFAULT_SOUNDS = {["Running"]=true, ["Walking"]=true, ["Jumping"]=true, ["Swimming"]=true, ["Climbing"]=true, ["Died"]=true, ["FreeFalling"]=true, ["Landing"]=true, ["Splash"]=true, ["Sway"]=true}
+
+-- [2. LOGIC FUNCTIONS]
+local function getSongID(plr)
+    if not plr or not plr.Character then return nil end
+    local tool = plr.Character:FindFirstChildOfClass("Tool")
+    local isHoldingValidItem = false
+    if tool then
+        local name = string.lower(tool.Name)
+        if string.find(name, "boombox") or string.find(name, "skateboard") then isHoldingValidItem = true end
+    end
+    if not isHoldingValidItem then return nil, nil end
+
+    local rootPart = plr.Character:FindFirstChild("HumanoidRootPart")
+    if not rootPart then return nil end
+    for _, obj in pairs(workspace:GetDescendants()) do
+        if obj:IsA("Sound") and obj.Playing and obj.SoundId ~= "" and not ROBLOX_DEFAULT_SOUNDS[obj.Name] then
+            local id = string.match(obj.SoundId, "%d+")
+            if id then
+                local dist = (obj.Parent and obj.Parent:IsA("BasePart")) and (obj.Parent.Position - rootPart.Position).Magnitude or 100
+                if dist <= 35 then
+                    local s, info = pcall(function() return MarketplaceService:GetProductInfo(tonumber(id)) end)
+                    if s and info and info.AssetTypeId == 3 then return id, info.Name end
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+-- [3. GUI CONSTRUCTION]
+if playerGui:FindFirstChild("HonkukiScanner") then playerGui.HonkukiScanner:Destroy() end
+local screenGui = Instance.new("ScreenGui", playerGui)
+screenGui.Name = "HonkukiScanner"
+
+local toggleBtn = Instance.new("TextButton", screenGui)
+toggleBtn.Size = UDim2.new(0, 45, 0, 45); toggleBtn.Position = UDim2.new(0, 20, 0, 20)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 20); toggleBtn.Text = "🎵"; toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleBtn.TextSize = 20; toggleBtn.Draggable = true
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", toggleBtn).Color = Color3.fromRGB(255, 0, 100)
+
+local mainFrame = Instance.new("Frame", screenGui)
+mainFrame.Size = UDim2.new(0, 270, 0, 460); mainFrame.Position = UDim2.new(0.5, -135, 0.5, -230)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20); mainFrame.Visible = false; mainFrame.Active = true; mainFrame.Draggable = true
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+Instance.new("UIStroke", mainFrame).Color = Color3.fromRGB(255, 0, 100)
+
+local titleLabel = Instance.new("TextLabel", mainFrame)
+titleLabel.Size = UDim2.new(1, 0, 0, 35); titleLabel.BackgroundTransparency = 1; titleLabel.Text = "สคริปดักของอิฐอิอิ"
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255); titleLabel.Font = Enum.Font.SourceSansBold; titleLabel.TextSize = 18
+
+local scrollList = Instance.new("ScrollingFrame", mainFrame)
+scrollList.Size = UDim2.new(0.9, 0, 0.35, 0); scrollList.Position = UDim2.new(0.05, 0, 0.1, 0)
+scrollList.BackgroundColor3 = Color3.fromRGB(10, 10, 10); scrollList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Instance.new("UIListLayout", scrollList).Padding = UDim.new(0, 4)
+
+local idLabel = Instance.new("TextLabel", mainFrame)
+idLabel.Size = UDim2.new(0.9, 0, 0, 50); idLabel.Position = UDim2.new(0.05, 0, 0.47, 0)
+idLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 30); idLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+idLabel.Text = "เลือกผู้เล่น..." ; Instance.new("UICorner", idLabel).CornerRadius = UDim.new(0, 4)
+
+-- [4. EVENTS & LOGIC]
+local selectedPlayer = nil
+
+local function updateList()
+    for _, v in pairs(scrollList:GetChildren()) do if v:IsA("TextButton") then v:Destroy() end end
+    for _, p in pairs(Players:GetPlayers()) do
+        local btn = Instance.new("TextButton", scrollList)
+        btn.Size = UDim2.new(1, -5, 0, 35); btn.BackgroundColor3 = Color3.fromRGB(150, 150, 150); btn.TextColor3 = Color3.fromRGB(0, 0, 0)
+        btn.Text = p.Name .. " (@" .. p.DisplayName .. ")"
+        btn.MouseButton1Click:Connect(function()
+            selectedPlayer = p; idLabel.Text = "กำลังสแกน " .. p.DisplayName
+            for _, c in pairs(scrollList:GetChildren()) do if c:IsA("TextButton") then c.BackgroundColor3 = Color3.fromRGB(150, 150, 150) end end
+            btn.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+        end)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+    end
+end
+
+toggleBtn.MouseButton1Click:Connect(function() mainFrame.Visible = not mainFrame.Visible end)
+
+task.spawn(function()
+    while task.wait(1.5) do
+        if selectedPlayer and selectedPlayer.Parent then
+            local id, realName = getSongID(selectedPlayer)
+            idLabel.Text = id and ("ไอดี: " .. id .. "\nเพลง: " .. realName) or selectedPlayer.DisplayName .. " ไม่ได้เปิดเพลง/ถือของไม่ถูกต้อง"
+        end
+    end
+end)
+
+local function createButton(text, pos, color, callback)
+    local btn = Instance.new("TextButton", mainFrame)
+    btn.Size = UDim2.new(0.9, 0, 0, 32); btn.Position = pos; btn.BackgroundColor3 = color; btn.Text = text
+    btn.MouseButton1Click:Connect(callback); Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+end
+
+createButton("คัดลอกไอดี", UDim2.new(0.05, 0, 0.59, 0), Color3.fromRGB(150, 20, 80), function() local id = getSongID(selectedPlayer) if id then setclipboard(id) end end)
+createButton("ฟังตัวอย่าง", UDim2.new(0.05, 0, 0.68, 0), Color3.fromRGB(50, 80, 150), function() local id = getSongID(selectedPlayer) if id then previewSound.SoundId = "rbxassetid://"..id; previewSound:Play() end end)
+createButton("หยุดเพลง", UDim2.new(0.05, 0, 0.77, 0), Color3.fromRGB(120, 40, 40), function() previewSound:Stop() end)
+createButton("รีเฟรชรายชื่อ", UDim2.new(0.05, 0, 0.86, 0), Color3.fromRGB(70, 70, 70), updateList)
+
+updateList()
+Players.PlayerAdded:Connect(updateList)
+Players.PlayerRemoving:Connect(updateList)
